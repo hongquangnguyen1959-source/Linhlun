@@ -1071,3 +1071,135 @@ export const ELEMENT_MOTHER: Record<string, string> = {
   Kim: "Thổ",
   Thủy: "Kim",
 };
+
+export interface ExactGiaoVanResult {
+  isForward: boolean;
+  targetJieNameRaw: string;
+  targetJieNameVi: string;
+  diffMinutes: number;
+  diffDaysVal: number;
+  diffHoursVal: number;
+  diffMinsVal: number;
+  offsetYears: number;
+  offsetMonths: number;
+  offsetDays: number;
+  firstGiaoVanDate: Date;
+  giaoVanDay: number;
+  giaoVanMonth: number;
+  firstStartYear: number;
+  baziBirthYear: number;
+  firstStartAge: number;
+  yearLastDigit: number;
+  formattedDate: string;
+  giaoVanNote: string;
+}
+
+/**
+ * Tính Khởi Đại Vận (Giao Vận) chuẩn theo 12 Tiết Lệnh (bỏ qua 12 Trung Khí) và tỷ lệ 1:120:
+ * - Chiều đi: Dương Nam / Âm Nữ => Thuận (tới Tiết Lệnh kế tiếp); Âm Nam / Dương Nữ => Nghịch (lùi về Tiết Lệnh gần nhất trước đó).
+ * - 4320 phút (3 ngày) = 1 năm; 360 phút (6 giờ) = 1 tháng; 12 phút = 1 ngày (Math.round, cộng dồn 30 ngày -> tháng, 12 tháng -> năm).
+ * - Cộng trực tiếp (offsetYears, offsetMonths, offsetDays) theo lịch dương vào ngày sinh gốc (clamp ngày cuối tháng).
+ */
+export function calculateExactGiaoVan(
+  lunar: any,
+  yearGan: string,
+  gender: "male" | "female"
+): ExactGiaoVanResult {
+  const isYangYear = GAN_INFO[yearGan]?.polarity === "Yang";
+  const isForward =
+    (isYangYear && gender === "male") || (!isYangYear && gender === "female");
+
+  // Chỉ sử dụng chính xác 12 Tiết Lệnh (Jie), tuyệt đối không lấy Trung Khí (Qi)
+  const jieQi = isForward ? lunar.getNextJie(false) : lunar.getPrevJie(false);
+  const jqSolar = jieQi.getSolar();
+  const solarBirth = lunar.getSolar();
+
+  const birthUtcMs = Date.UTC(
+    solarBirth.getYear(),
+    solarBirth.getMonth() - 1,
+    solarBirth.getDay(),
+    solarBirth.getHour(),
+    solarBirth.getMinute(),
+    solarBirth.getSecond()
+  );
+  const jqUtcMs = Date.UTC(
+    jqSolar.getYear(),
+    jqSolar.getMonth() - 1,
+    jqSolar.getDay(),
+    jqSolar.getHour(),
+    jqSolar.getMinute(),
+    jqSolar.getSecond()
+  );
+
+  const diffMinutes = Math.abs(jqUtcMs - birthUtcMs) / (1000 * 60);
+  const totalWholeMinutes = Math.floor(diffMinutes);
+  const diffDaysVal = Math.floor(totalWholeMinutes / (24 * 60));
+  const remainMinAfterDays = totalWholeMinutes % (24 * 60);
+  const diffHoursVal = Math.floor(remainMinAfterDays / 60);
+  const diffMinsVal = remainMinAfterDays % 60;
+
+  // Quy đổi tỷ lệ 1:120
+  let offsetYears = Math.floor(diffMinutes / 4320);
+  const remAfterYears = diffMinutes - offsetYears * 4320;
+  let offsetMonths = Math.floor(remAfterYears / 360);
+  const remAfterMonths = remAfterYears - offsetMonths * 360;
+  let offsetDays = Math.round(remAfterMonths / 12);
+
+  if (offsetDays >= 30) {
+    offsetMonths += Math.floor(offsetDays / 30);
+    offsetDays = offsetDays % 30;
+  }
+  if (offsetMonths >= 12) {
+    offsetYears += Math.floor(offsetMonths / 12);
+    offsetMonths = offsetMonths % 12;
+  }
+
+  // Cộng trực tiếp (offsetYears, offsetMonths, offsetDays) theo lịch dương vào ngày sinh gốc
+  // (clamp ngày cuối tháng trước khi cộng ngày lẻ để không bị tràn tháng 2 / tháng 30 ngày)
+  const rawYear = solarBirth.getYear() + offsetYears;
+  const totalMonthsFromZero = solarBirth.getMonth() - 1 + offsetMonths;
+  const targetYear = rawYear + Math.floor(totalMonthsFromZero / 12);
+  const targetMonthIdx = ((totalMonthsFromZero % 12) + 12) % 12;
+  const maxDayInTargetMonth = new Date(targetYear, targetMonthIdx + 1, 0).getDate();
+  const clampedDay = Math.min(solarBirth.getDay(), maxDayInTargetMonth);
+
+  const firstGiaoVanDate = new Date(targetYear, targetMonthIdx, clampedDay);
+  firstGiaoVanDate.setDate(firstGiaoVanDate.getDate() + offsetDays);
+
+  const giaoVanDay = firstGiaoVanDate.getDate();
+  const giaoVanMonth = firstGiaoVanDate.getMonth() + 1;
+  const firstStartYear = firstGiaoVanDate.getFullYear();
+  const baziBirthYear = getBaziBirthYear(lunar);
+  const firstStartAge = firstStartYear - baziBirthYear + 1;
+  const yearLastDigit = ((firstStartYear % 10) + 10) % 10;
+
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  const formattedDate = `${pad2(giaoVanDay)}/${pad2(giaoVanMonth)}/${firstStartYear}`;
+  const giaoVanNote = `Khởi vận sau sinh ${offsetYears} năm ${offsetMonths} tháng ${offsetDays} ngày — Giao vận chính xác vào ngày ${formattedDate} (các năm có đuôi số ${yearLastDigit} vào tháng ${pad2(giaoVanMonth)})`;
+
+  const targetJieNameRaw = jieQi.getName();
+  const targetJieNameVi = JIE_QI_MAP[targetJieNameRaw] || targetJieNameRaw;
+
+  return {
+    isForward,
+    targetJieNameRaw,
+    targetJieNameVi,
+    diffMinutes,
+    diffDaysVal,
+    diffHoursVal,
+    diffMinsVal,
+    offsetYears,
+    offsetMonths,
+    offsetDays,
+    firstGiaoVanDate,
+    giaoVanDay,
+    giaoVanMonth,
+    firstStartYear,
+    baziBirthYear,
+    firstStartAge,
+    yearLastDigit,
+    formattedDate,
+    giaoVanNote,
+  };
+}
+

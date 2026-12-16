@@ -32,6 +32,7 @@ import {
   getBaziBirthYear,
   getActiveJieQiName,
   analyzeNatalBaziInteractions,
+  calculateExactGiaoVan,
   JIE_QI_MAP,
   translateGanZhi,
 } from "./lib/baziEngine";
@@ -564,61 +565,24 @@ function TuTruAppContent() {
             const dayZhi = pillars[2].zhi;
             const hourZhi = pillars[3].zhi;
 
-            // Luck Cycles (Đại Vận) - Exact minute-level Tiết Khí calculation (sect=2)
+            // Luck Cycles (Đại Vận) - Chuẩn 12 Tiết Lệnh, tỷ lệ 1:120, cộng trực tiếp ngày sinh dương lịch
             const eightChar = lunar.getEightChar();
             eightChar.setSect(2);
-            const yun = eightChar.getYun(gender === "male" ? 1 : 0, 2);
-            const isForward = yun.isForward();
+            const giaoVan = calculateExactGiaoVan(lunar, pillars[0].gan, gender);
+            const isForward = giaoVan.isForward;
 
-            const jieQi = isForward ? lunar.getNextJie(false) : lunar.getPrevJie(false);
-            const jqSolar = jieQi.getSolar();
-
-            const jqDate = new Date(
-              jqSolar.getYear(),
-              jqSolar.getMonth() - 1,
-              jqSolar.getDay(),
-              jqSolar.getHour(),
-              jqSolar.getMinute(),
-              jqSolar.getSecond(),
-            );
-            const birthDate = new Date(
-              solarBirth.getYear(),
-              solarBirth.getMonth() - 1,
-              solarBirth.getDay(),
-              solarBirth.getHour(),
-              solarBirth.getMinute(),
-              solarBirth.getSecond(),
-            );
-            const diffMs = Math.abs(jqDate.getTime() - birthDate.getTime());
-            const totalMinutes = Math.floor(diffMs / (1000 * 60));
-
-            const diffDaysVal = Math.floor(totalMinutes / (24 * 60));
-            const remainMinAfterDays = totalMinutes % (24 * 60);
-            const diffHoursVal = Math.floor(remainMinAfterDays / 60);
-            const diffMinsVal = remainMinAfterDays % 60;
-
-            const sYearOffset = yun.getStartYear();
-            const sMonthOffset = yun.getStartMonth();
-            const sDayOffset = yun.getStartDay();
-
-            const startSolarObj = yun.getStartSolar();
-            const startMonth = startSolarObj.getMonth();
-            const baziBirthYear = getBaziBirthYear(lunar);
-            // Quy tắc khởi đại vận truyền thống (Thiệu Vĩ Hoa): làm tròn mốc 6 tháng theo tuổi mụ
-            const roundedStartYears = sMonthOffset >= 6 ? sYearOffset + 1 : sYearOffset;
-            const startYear = baziBirthYear + roundedStartYears;
-            const startAgeLabelLunar = roundedStartYears + 1;
+            const diffDaysVal = giaoVan.diffDaysVal;
+            const diffHoursVal = giaoVan.diffHoursVal;
+            const diffMinsVal = giaoVan.diffMinsVal;
+            const startYear = giaoVan.firstStartYear;
+            const startMonth = giaoVan.giaoVanMonth;
+            const baziBirthYear = giaoVan.baziBirthYear;
             const activeJieQiName = getActiveJieQiName(lunar);
-            const targetJieNameVi = JIE_QI_MAP[jieQi.getName()] || jieQi.getName();
-
-            const rawDaYunList = yun.getDaYun();
-            const daYunList = rawDaYunList.filter(
-              (dy: any) => dy.getGanZhi().length > 0,
-            );
+            const targetJieNameVi = giaoVan.targetJieNameVi;
 
             const nowYear = new Date().getFullYear();
 
-            // Xây dựng danh sách Đại Vận hiển thị, bổ sung cột Trước Đại Vận (Trụ Tháng) cho các năm trước khi vào ĐV 1
+            // Xây dựng danh sách Đại Vận hiển thị: cột Trước Đại Vận (Trụ Tháng) + 10 Đại Vận chính (i = 0..9)
             const daYunDisplayItems: Array<{
               key: string;
               isPreLuck: boolean;
@@ -646,10 +610,15 @@ function TuTruAppContent() {
               });
             }
 
-            daYunList.slice(0, 10).forEach((dy: any, i: number) => {
-              const gz = translateGanZhi(dy.getGanZhi());
-              const [g, rawZ] = gz.split(" ");
-              const z = normalizeBaziZhi(rawZ || "");
+            const padMonth = String(startMonth).padStart(2, "0");
+            const monthGanIdx = GANS.indexOf(pillars[1].gan);
+            const monthZhiIdx = ZHIS.indexOf(normalizeBaziZhi(pillars[1].zhi));
+            const daYunDir = isForward ? 1 : -1;
+
+            for (let i = 0; i < 10; i++) {
+              const step = i + 1;
+              const g = GANS[((monthGanIdx + daYunDir * step) % 10 + 10) % 10] || "";
+              const z = ZHIS[((monthZhiIdx + daYunDir * step) % 12 + 12) % 12] || "";
               const startYearLabel = startYear + i * 10;
               const startAgeLabel = startYearLabel - baziBirthYear + 1;
               daYunDisplayItems.push({
@@ -658,11 +627,11 @@ function TuTruAppContent() {
                 g,
                 z,
                 ageText: `${startAgeLabel}t`,
-                subText: `T${startMonth}-${startYearLabel}`,
+                subText: `T${padMonth}-${startYearLabel}`,
                 isCurrentLuck:
                   nowYear >= startYearLabel && nowYear < startYearLabel + 10,
               });
-            });
+            }
 
             // Prepare Minor Cycles (Tiểu Vận anchored to Bazi Birth Year)
             const shiftedXiaoYunMap: Record<
@@ -1007,24 +976,14 @@ function TuTruAppContent() {
                     </table>
                   </div>
 
-                  <div className="p-2 sm:p-3 bg-slate-800 border-t border-slate-700 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-2 sm:gap-3">
-                    <div className="text-[9px] sm:text-[10px] text-slate-300 font-bold uppercase tracking-wider leading-relaxed flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span>
-                        Khởi đại vận:{" "}
-                        <span className="text-amber-400 font-black">
-                          {sYearOffset} tuổi {sMonthOffset} tháng {sDayOffset}{" "}
-                          ngày (tức {startAgeLabelLunar} tuổi mụ)
-                        </span>
+                  <div className="p-2.5 sm:p-3 bg-slate-800 border-t border-slate-700 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-2 sm:gap-3">
+                    <div className="text-[10px] sm:text-[11px] text-slate-200 font-semibold leading-relaxed flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="text-amber-300 font-bold">
+                        {giaoVan.giaoVanNote}
                       </span>
-                      <span className="text-slate-400 border-l border-slate-600 pl-3">
-                        Bắt đầu:{" "}
-                        <span className="text-emerald-400 font-black">
-                          Tháng {startMonth}/{startYear} (Dương lịch)
-                        </span>
-                      </span>
-                      <span className="text-slate-400 border-l border-slate-600 pl-3 text-[8px] sm:text-[9px] font-medium lowercase">
+                      <span className="text-slate-400 border-l border-slate-600 pl-3 text-[9px] sm:text-[10px] font-medium">
                         ({isForward ? "Thuận hành tới tiết" : "Nghịch hành về tiết"}{" "}
-                        <span className="text-amber-300 font-bold uppercase">
+                        <span className="text-emerald-300 font-bold uppercase">
                           {targetJieNameVi}
                         </span>{" "}
                         cách {diffDaysVal} ngày {diffHoursVal}h {diffMinsVal}p)

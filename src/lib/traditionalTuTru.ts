@@ -17,6 +17,7 @@ import {
   getMenhCung,
   getBaziBirthYear,
   calculateElementDistribution,
+  calculateExactGiaoVan,
   translateGanZhi,
 } from "./baziEngine";
 
@@ -1027,23 +1028,12 @@ export function buildTraditionalTuTruData(
   const tnNaYin = getNaYinFromGanZhi(tnG, tnZ);
   const thaiNguyenDisplay = `${displayGanZhiTrad(tnG, tnZ)} (${getNaYinElementCode(tnNaYin)})`;
 
-  // Khởi vận & Đại Vận theo quy tắc Thiệu Vĩ Hoa (làm tròn mốc 6 tháng theo tuổi mụ)
-  const eightChar = lunar.getEightChar();
-  eightChar.setSect(2);
-  const yun = eightChar.getYun(gender === "male" ? 1 : 0, 2);
-  const isForward = yun.isForward();
-  const sY = yun.getStartYear();
-  const sM = yun.getStartMonth();
-  const sD = yun.getStartDay();
-  const luckStartSummary = `${sY} tuổi ${sM} tháng ${sD} ngày vận ${isForward ? "thuận" : "nghịch"}`;
-
-  // Làm tròn số năm khởi Đại Vận 1: < 6 tháng lấy sY, >= 6 tháng làm tròn sY + 1
-  const roundedStartYears = sM >= 6 ? sY + 1 : sY;
-  const firstDyStartYear = baziBirthYear + roundedStartYears;
-  const firstDyStartAge = roundedStartYears + 1;
-
-  const startSolar = yun.getStartSolar();
-  const luckStartDateStr = `Ngày ${String(startSolar.getDay()).padStart(2, "0")}/${String(startSolar.getMonth()).padStart(2, "0")}/${firstDyStartYear} DL bắt đầu vô đại vận đầu tiên (${firstDyStartAge} tuổi)`;
+  // Khởi vận & Đại Vận chuẩn theo 12 Tiết Lệnh, tỷ lệ 1:120 (cộng trực tiếp vào ngày sinh gốc)
+  const giaoVan = calculateExactGiaoVan(lunar, yearGan, gender);
+  const isForward = giaoVan.isForward;
+  const luckStartSummary = `${giaoVan.offsetYears} năm ${giaoVan.offsetMonths} tháng ${giaoVan.offsetDays} ngày vận ${isForward ? "thuận" : "nghịch"}`;
+  const firstDyStartYear = giaoVan.firstStartYear;
+  const luckStartDateStr = giaoVan.giaoVanNote;
 
   // Cách cục, Mệnh Vượng/Nhược, Dụng/Kỵ thần
   const { menhStrength, cachCuc, dungThan, kyThan } = determineCachCucAndDungThan(pillars);
@@ -1079,8 +1069,7 @@ export function buildTraditionalTuTruData(
     };
   });
 
-  // Xây dựng 10 khối Đại Vận (Khối 0: giai đoạn trước ĐV 1 ứng Trụ Tháng; Khối 1..9: 9 Đại Vận)
-  const rawDaYunList = yun.getDaYun().filter((dy: any) => dy.getGanZhi().length > 0);
+  // Xây dựng 10 khối Đại Vận (Khối 0: giai đoạn trước ĐV 1 ứng Trụ Tháng; Khối 1..9: các Đại Vận chính)
   const blocks: TraditionalDaYunBlock[] = [];
 
   const hourGanIdx = GANS.indexOf(hourGan);
@@ -1213,12 +1202,16 @@ export function buildTraditionalTuTruData(
     });
   }
 
-  // Khối 1..9 (hoặc 10 khối tổng cộng)
+  // Khối 1..9 (hoặc 10 khối nếu không có giai đoạn trước ĐV 1)
+  const monthGanIdx = GANS.indexOf(monthGan);
+  const monthZhiIdx = ZHIS.indexOf(monthZhi);
+  const daYunDir = isForward ? 1 : -1;
   const maxDaYuns = blocks.length > 0 ? 9 : 10;
-  rawDaYunList.slice(0, maxDaYuns).forEach((dy: any, i: number) => {
-    const gz = translateGanZhi(dy.getGanZhi());
-    const [g, rawZ] = gz.split(" ");
-    const z = normalizeBaziZhi(rawZ || "");
+
+  for (let i = 0; i < maxDaYuns; i++) {
+    const step = i + 1;
+    const g = GANS[((monthGanIdx + daYunDir * step) % 10 + 10) % 10] || "";
+    const z = ZHIS[((monthZhiIdx + daYunDir * step) % 12 + 12) % 12] || "";
     const startY = firstDyStartYear + i * 10;
     const endY = startY + 9;
     const startAge = startY - baziBirthYear + 1;
@@ -1245,7 +1238,7 @@ export function buildTraditionalTuTruData(
       natalInteractions,
       years: buildYearRowsForBlock(g, z, false, startY, endY),
     });
-  });
+  }
 
   const warnings = buildNatalWarnings(pillars);
 
