@@ -18,6 +18,7 @@ export interface Profile {
   month: number | string;
   day: number | string;
   hour: number | string;
+  minute?: number | string;
   gender: "male" | "female";
   isLunar: boolean;
   createdAt: number;
@@ -83,6 +84,7 @@ export default function ProfileListModal({
             month: item.month || 1,
             day: item.day || 1,
             hour: item.hour !== undefined ? item.hour : 0,
+            minute: item.minute !== undefined ? item.minute : 0,
             gender:
               item.gender === "female" || item.gender === "F" ? "female" : "male",
             isLunar: !!item.isLunar,
@@ -255,7 +257,8 @@ export default function ProfileListModal({
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
-                      {profile.day}/{profile.month}/{profile.year} - {profile.hour}h{" "}
+                      {profile.day}/{profile.month}/{profile.year} - {profile.hour}h
+                      {String(profile.minute ?? 0).padStart(2, "0")}{" "}
                       {profile.isLunar ? "(ÂL)" : "(DL)"}
                     </div>
                   </div>
